@@ -1,0 +1,6 @@
+# Official BEST files (large, copyrighted) live here locally; re-download from the hub share.
+resources/
+# Simulator output
+runs/
+node_modules/
+__pycache__/

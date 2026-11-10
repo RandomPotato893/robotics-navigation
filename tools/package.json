@@ -1,0 +1,6 @@
+{
+  "name": "field-export-tools",
+  "private": true,
+  "type": "module",
+  "dependencies": { "occt-import-js": "0.0.22" }
+}
