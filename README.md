@@ -43,7 +43,8 @@ Useful `sim.run` options: `--door top-right` (start doorway), `--seed 7`, `--pre
 | `sim/vex.py` | Fake `vex` module matching VEX's official Python API. |
 | `examples/demo_auto.py` | A simple autonomy demo (scores ~60% of runs with the placeholder robot). |
 | `sim/stress.py` | Reruns a program with the robot and camera changed in ways the real ones might differ. |
-| `examples/deliver_plate.py` | Camera-only plate delivery to an open table for the round robot (scored 600/600 fresh random runs, 0 penalties, 0 bumps). A to start, B to stop. |
+| `examples/deliver_plate.py` | Camera-only plate delivery to an open table for the round robot, with the camera out over the plate. A to start, B to stop. |
+| `Final Code.v5python` | The real robot's VEXcode project: driver control, plus the same delivery code (tap B to start or stop it). Open it in VEXcode V5 and download it to the brain. |
 | `examples/camera_probe.py` | Run on the **real** robot to measure the real sensor. |
 | `examples/drive_probe.py` | Run on the **real** robot to measure the three drive numbers `deliver_plate.py` needs. |
 | `viewer/` | 3D replay viewer with the simulated camera's view and detections. |
@@ -87,7 +88,7 @@ fiducial map on page 7 of the Field Drawings). Heading is degrees counter-clockw
 | Output fields (`id`, `centerX`, `width`, `angle`, `tag.x/y` corners...) | VEX's official SDK |
 | Results sorted widest first, max 8 by default | VEX documentation |
 | ~10 new frames/s for AprilTags | VEX staff on the forum (5-15 fps) |
-| Box = the 4.25" light square inside the black ring | Tag design + VEX forum |
+| Box = the 4.25" light square inside the black ring | Tag design + VEX forum, and it matches our camera recording |
 | Walls, tables, and your own plate, meal, and the plate's stem block the view | Ray tests against the CAD shapes |
 | Small, edge-on, blurred, or partly off-screen tags are missed | Estimate, tune it |
 | Pixel noise, latency, random dropouts | Estimate, tune it |
@@ -109,18 +110,18 @@ order, and put what you find in `robot_config.py` and at the top of `deliver_pla
    comes back with no tag in view are undocumented. `deliver_plate.py` no longer cares about
    those three, but it does need `obj.tag.x` / `obj.tag.y` to exist.
 2. **How far and how side-on tags still read** (`camera_probe.py`). This is the big unknown.
-   The delivery needs a tag lying flat on a table to read from 25" away, and wall tags from
-   about 90". If the real sensor can't, the sim's `max_view_angle` and `min_module_px` are too
-   generous and the plan needs changing (a steeper camera tilt reads table tags better).
+   The delivery needs a tag lying flat on a table to read with the wheel axle 23" to 29" from
+   it, and wall tags from about 90". If the real sensor can't, the sim's `max_view_angle` and
+   `min_module_px` are too generous and the plan needs changing.
 3. **The drive** (`drive_probe.py`): `DEADBAND`, `TURN_GAIN`, `DRIVE_GAIN`.
 4. **The camera mount and lens**: height with a tape, tilt with a phone level, then compare
    what the real camera reports with `sim.snapshot` from the same spot (`camera_probe.py`
    explains how). Tags the wrong size everywhere: fix `focal_px`. Right in the middle of the
    picture but wrong near its edges: that's lens distortion, try `distortion_k1` of -0.05 or
    -0.1. Copy both into `FOCAL_PX` and `LENS_K1` in `deliver_plate.py`.
-5. **The lens, for real**: run a delivery on the practice field. If the plate lands short of
-   the tag's center, raise `FOCAL_PX` by 1.7% per inch; if it lands past it, lower it. A 3%
-   error is enough to miss.
+5. **The plate, for real**: run a few deliveries on the practice field. If the plate keeps
+   landing short of the tag's center, lower `CLAW_REACH` by that much; if it lands past it,
+   raise it. (The plate covers the tag out to 2.2" off center.)
 6. **The lift and claw**: which way `lift.spin(REVERSE)` moves, how long it takes to reach the
    table, and which servo angle opens the claw. The sim's values are placeholders.
 

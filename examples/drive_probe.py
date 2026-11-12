@@ -22,7 +22,7 @@ right_drive = Motor55(Ports.PORT2, True)
 vision = AiVision(Ports.PORT5, AiVision.ALL_TAGS)
 
 FOCAL_PX = 212.3                # keep these two matched to deliver_plate.py
-CAM_PITCH = math.radians(20.0)
+CAM_PITCH = math.radians(26.0)
 deadband = 0.8                  # A fills this in; B uses it
 
 

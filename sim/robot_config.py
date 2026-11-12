@@ -64,16 +64,17 @@ ROBOT = {
 }
 
 CAMERA = {
-    # Where the AI Vision sensor sits on the robot.
-    "forward": 0.0,              # measured: right above the wheel axle
-    "left": -2.3125,             # measured: 3 7/8" in from the right wheel = 2 5/16" right of center
-    "height": 15.5,              # ESTIMATE from the camera screenshot (tag on the bench 19" ahead)
-    "pitch_down": 20.0,          # measured: tilted down 20 degrees
+    # Where the AI Vision sensor sits on the robot (up on the claw arm, out over the plate).
+    "forward": 8.5,              # measured: lens is 8 1/2" in front of the wheel axle
+    "left": -4.1875,             # measured: 2" in from the right wheel = 4 3/16" right of center
+    "height": 16.375,            # measured: lens is 16 3/8" above the floor
+    "pitch_down": 26.0,          # from the camera recording (3 tags agree within 1 degree); check with a phone level
     "yaw_left": 0.0,             # degrees turned left (0 = straight ahead)
 
     # Parts of our own robot that cover the image: [u0, v0, u1, v1] pixel boxes.
-    # The claw arm's wooden elbow shows in the bottom-left corner (from the camera screenshot).
-    "self_mask": [[0, 200, 155, 240]],
+    # None: from this spot the camera looks out over the plate (nothing of the robot shows in
+    # the camera recording).
+    "self_mask": [],
 
     # Sensor optics. 320x240 image, 74 deg horizontal field of view (VEX KB).
     "image_width": 320,

@@ -274,10 +274,12 @@ function buildRobot(cfg, cam) {
   brain.position.set(-(baseRadius - 4), 0, discTop + 0.75);
   group.add(brain);
 
-  // Camera post: from the disc up to the camera body.
+  // Camera post: from the disc up to the camera body (at the disc's edge when the camera
+  // hangs out past it, over the plate).
   const postHeight = cam.height - discTop;
   const post = box(1, 1, postHeight, 0x1d1d1f);
-  post.position.set(cam.forward, cam.left, discTop + postHeight / 2);
+  const onDisc = Math.min(1, (baseRadius - 1) / Math.hypot(cam.forward, cam.left));
+  post.position.set(cam.forward * onDisc, cam.left * onDisc, discTop + postHeight / 2);
   group.add(post);
 
   // Claw arm: two white tubes. Each goes from a pivot on the disc up and forward to an elbow,

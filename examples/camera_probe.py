@@ -19,7 +19,8 @@
 #
 # How far and how side-on tags still read (the "Detection limits" in sim/robot_config.py): back
 # away from a wall tag, then lay a tag flat on a table and back away from that, pressing A as
-# you go. The delivery program needs a flat tag to read from 25" away, 20 degrees right of center.
+# you go. The delivery program needs a flat tag to read straight ahead with the wheel axle 23"
+# to 29" from the tag's center (any closer and the tag is under the bottom of the image).
 from vex import *
 
 brain = Brain()

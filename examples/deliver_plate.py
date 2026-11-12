@@ -13,10 +13,12 @@
 #      A table with a meal on it hides its tag, so "tag visible" means "table is open".
 #      Tables it passes whose tags should be in view but aren't get marked taken.
 #      It plans again at every aisle crossing, using whatever it has seen so far.
-#   3. At the aisle crossing diagonal to the table, it looks at the table's tag: to check the
-#      table is still open, and to see exactly where it is. Then it points at the table's
-#      center, creeps in until the camera says the plate covers the tag, and only then sets
-#      the plate down. (If it can't get there it keeps the plate and tries another table.)
+#   3. At the aisle crossing diagonal to the table, it turns to the table's tag: to check the
+#      table is still open, and to lock on to it. The camera sits out over the plate, so the
+#      tag slides out of the bottom of the image about 13" before the plate covers it. So the
+#      robot steers straight at the tag while it shows, times how fast the tag is coming
+#      closer, then holds that heading and speed and finishes on the clock. Then it sets the
+#      plate down. (If that doesn't work out it keeps the plate and tries again.)
 #
 # Where the robot is comes from the tags' positions in the image: wall tags' distances from
 # how tall they look (so a slightly wrong camera height or tilt doesn't matter much), table
@@ -39,12 +41,12 @@ claw = Servo(brain.three_wire_port.b)
 vision = AiVision(Ports.PORT5, AiVision.ALL_TAGS)
 
 # ---- Robot measurements. Keep these matched to the real robot (and sim/robot_config.py). ----
-# FOCAL_PX matters most: if the plate keeps landing short of the tag's center, raise it by
-# 1.7% (3.6) per inch short; if it lands past the center, lower it.
-CAM_FORWARD = 0.0                 # camera lens, inches in front of the turning center (wheel axle)
-CAM_LEFT = -2.3125                # inches left of center (negative: it's 2 5/16" right of center)
-CAM_HEIGHT = 15.5                 # lens height above the floor
-CAM_PITCH = math.radians(20.0)    # tilted down
+# CLAW_REACH matters most: the plate lands as far off as it is wrong. If the plate keeps
+# landing short of the tag's center, lower it by that much; past the center, raise it.
+CAM_FORWARD = 8.5                 # camera lens, inches in front of the turning center (wheel axle)
+CAM_LEFT = -4.1875                # inches left of center (negative: it's 4 3/16" right of center)
+CAM_HEIGHT = 16.375               # lens height above the floor
+CAM_PITCH = math.radians(26.0)    # tilted down
 FOCAL_PX = 212.3                  # 160 / tan(37 deg), for the 320x240 image
 LENS_K1 = 0.0                     # lens distortion (distortion_k1 in sim/robot_config.py)
 CLAW_REACH = 9.5                  # turning center -> center of the held plate
@@ -86,6 +88,11 @@ SPIN = 26.0         # deg/s
 # the tag while it is within 2.2" of the center; the wheels stay clear of the table corner
 # until the plate is 2" past the center.
 PLATE_SHORT = 0.5
+# The last stretch to a table (see run_in).
+RUN_SPEED = 5.0     # in/s
+RUN_SLOWEST = 2.5   # in/s, when there's no room to back off for a proper run in
+RUN_START = 28.5    # back off to this far from the table's center first, if there's room
+CAM_LAG = 0.1       # seconds between the camera taking a frame and the robot stopping on it
 
 
 def tag_corners(tag_id):
@@ -314,7 +321,7 @@ cov = None                  # how unsure we are of that pose (3x3 covariance)
 tables = [UNKNOWN] * 9
 hidden = [0] * 9            # frames each table's tag should have shown but didn't
 turned = 0.0                # before the first fix: degrees turned since the driver let go
-seen_at = {}                # table: where the latest frame shows its tag's center (field x, y)
+seen_rel = {}               # table: where the latest frame shows its tag (see tag_center)
 last_view = None            # what the camera reported last frame
 last_time = 0               # when that was (brain clock, ms)
 
@@ -351,28 +358,27 @@ def next_frame():
             view_cache.clear()
             print("table %d is open (saw its tag)" % i)
     fix = locate(objs, pose, cov)
-    seen_at.clear()
     if fix:
         pose, cov = fix
         blind_frames = 0
         note_hidden_tables([o.id for o in objs])
-        a = math.radians(pose[2])
-        cx, cy = cam_spot(pose[0], pose[1], a)
-        for o in objs:
-            if o.id < 9:
-                ahead, left = tag_center(o, a)
-                seen_at[o.id] = (cx + ahead * math.cos(a) - left * math.sin(a),
-                                 cy + ahead * math.sin(a) + left * math.cos(a))
     else:
         blind_frames += 1
+    seen_rel.clear()
+    if pose:
+        for o in objs:
+            if o.id < 9:
+                seen_rel[o.id] = tag_center(o, math.radians(pose[2]))
     return fix is not None
 
 
 def tag_center(o, heading):
     """Where a table's tag is from the camera, going only by this one tag: (inches ahead,
-    inches left). Its direction comes from where it is in the image, its distance from how
-    wide it looks. (How far down the image it is also gives a distance, but that one is thrown
-    off by a camera tilt that's measured a couple of degrees wrong; width isn't.)"""
+    inches left, scale). Ahead and left come from where the tag is in the image: steady
+    from frame to frame, but a camera tilt that's measured a couple of degrees wrong
+    stretches them. Scale fixes that: it's how wide the tag should look at that distance
+    over how wide it does look (width doesn't care about tilt, but it's jumpier). Multiply
+    ahead and left by scale, or by its average over a few frames, for the real distances."""
     spots = []
     for k in range(4):
         b, drop = ray(o.tag.x[k], o.tag.y[k])
@@ -384,8 +390,7 @@ def tag_center(o, heading):
     # lying square to the field really is from this side
     across = [(p[1] * ahead - p[0] * left) / far for p in spots]
     sight = heading + math.atan2(left, ahead)
-    k = 2 * TAG_HALF * (abs(math.cos(sight)) + abs(math.sin(sight))) / (max(across) - min(across))
-    return ahead * k, left * k
+    return ahead, left, 2 * TAG_HALF * (abs(math.cos(sight)) + abs(math.sin(sight))) / (max(across) - min(across))
 
 
 def note_hidden_tables(seen):
@@ -397,7 +402,7 @@ def note_hidden_tables(seen):
             continue
         d = dist(cx, cy, *TABLES[i])
         side = wrap(angle_to(cx, cy, *TABLES[i]) - pose[2])
-        if 20 < d < 32 and -28 < side < -10:
+        if 17 < d < 27 and abs(side) < 20:
             hidden[i] += 1
             if hidden[i] >= 4:
                 tables[i] = TAKEN
@@ -521,9 +526,10 @@ def can_turn(by):
     return not pose_ok(x, y, h) or all(pose_ok(x, y, h + by * k / 12.0) for k in range(13))
 
 
-def follow_leg(p, q, ahead=16, blind_cap=8):
+def follow_leg(p, q, ahead=16, blind_cap=8, near=3):
     """Drive along the straight line p -> q, steering at a point `ahead` inches further down
-    the line. Returns False if we can't safely turn onto it from where we are."""
+    the line, until we're within `near` inches of q. Returns False if we can't safely turn
+    onto it from where we are."""
     length = dist(p[0], p[1], q[0], q[1])
     ux, uy = (q[0] - p[0]) / length, (q[1] - p[1]) / length
     if_blind = "stop"
@@ -534,7 +540,7 @@ def follow_leg(p, q, ahead=16, blind_cap=8):
         x, y, h = pose
         along = (x - p[0]) * ux + (y - p[1]) * uy
         left = length - along
-        if left < 3:  # there, or close (we can turn anywhere in an aisle: inches don't matter)
+        if left < near:  # there, or close (we can turn anywhere in an aisle: inches don't matter)
             stop()
             return True
         room = min(left - 2, blind_cap)  # how far we may creep blind (blind, it drifts off line)
@@ -572,52 +578,19 @@ def settle(frames=3):
         wait_for_fix()
 
 
-def back_up(inches):
-    """Reverse straight back until the camera says we've moved this far (or we'd hit something)."""
+def back_up(inches, room=1.5):
+    """Reverse straight back until the camera says we've moved this far (or we'd be within
+    `room` inches of hitting something)."""
     x0, y0 = pose[0], pose[1]
     for _ in range(30):
         a = math.radians(pose[2])
-        if pose_ok(*pose) and not pose_ok(pose[0] - 1.5 * math.cos(a), pose[1] - 1.5 * math.sin(a), pose[2]):
+        if pose_ok(*pose) and not pose_ok(pose[0] - room * math.cos(a), pose[1] - room * math.sin(a), pose[2]):
             break
         drive(-3.3, 0)
         wait_for_fix()
         if dist(pose[0], pose[1], x0, y0) > inches or stuck():
             break
     stop()
-
-
-def approach(tx, ty, stop_at):
-    """Point at (tx, ty) and creep until the camera says we're stop_at inches from it.
-    Stops early if the camera shows we've stopped moving (we're touching something)."""
-    for attempt in range(4):
-        if_blind, room, creep = "turn", 30, 0.0
-        while True:
-            wait_for_fix(if_blind, room, creep, patience=15)
-            x, y, h = pose
-            left = dist(x, y, tx, ty) - stop_at
-            err = wrap(angle_to(x, y, tx, ty) - h)
-            if abs(left) < 0.3 and abs(err) < 2:
-                break
-            fwd = 0.0
-            # near the table the wheels only clear its corner if we come in straight
-            if abs(err) < (10 if left > 6 else 4):
-                fwd = clamp(math.copysign(1.3, left) + 0.83 * left, 9.0)
-            if stuck():
-                stop()
-                print("touching the table")
-                return
-            drive(fwd, turn_rate(err))
-            # If the tags drop out (our plate hides the table's own tag as we turn to it), finish
-            # the turn and creep in to 3" short, then wait for a far tag to show.
-            if fwd == 0:
-                if_blind, room, creep = "turn", abs(err), max(0.0, left - 3)
-            else:
-                if_blind, room, creep = "creep", max(0.0, left - 3), 0.0
-        # Hold still for a few frames (they average out) and check again.
-        settle(5)
-        left = dist(pose[0], pose[1], tx, ty) - stop_at
-        if abs(left) < 0.3 and abs(wrap(angle_to(pose[0], pose[1], tx, ty) - pose[2])) < 2.5:
-            return
 
 
 def look_for_tags():
@@ -638,7 +611,7 @@ def look_for_tags():
         # the nearest safe turn that should show tags, or failing that the one showing the most
         turn, best = None, 0.2
         for d in [d * k for k in range(10, 190, 10) for d in (1, -1)]:
-            n = tags_in_view(x, y, h + d, True)
+            n = tags_in_view(x, y, h + d, 2)
             past = d + math.copysign(slop, d)  # we may turn this far before a tag shows
             if (n > best and all(abs(wrap(h + d - t)) > 15 for t in tried)
                     and all(pose_ok(sx, sy, h + past * f / 10) for sx, sy in spots for f in range(11))):
@@ -701,22 +674,22 @@ def pose_ok(x, y, h):
 view_cache = {}
 
 
-def tags_in_view(x, y, h, hopeful=False):
-    """Roughly how many tags the camera reads per frame from this pose (from the map): wall
-    tags, plus tags of tables we've seen are open (hopeful: and half of the tables we haven't
-    seen yet). Far or edge-on wall tags count partly, since the camera only catches them
-    some of the time."""
-    key = (round(x), round(y), round(h) % 360, hopeful)
+def tags_in_view(x, y, h, count=1):
+    """Roughly how many tags the camera reads per frame from this pose (from the map).
+    count 0: wall tags only. 1: plus tags of tables we've seen are open. 2: plus half of the
+    tables we haven't seen yet. Far or edge-on wall tags count partly, since the camera only
+    catches them some of the time."""
+    key = (round(x), round(y), round(h) % 360, count)
     if key not in view_cache:
         cx, cy = cam_spot(x, y, math.radians(h))
         n = 0.0
-        for i in range(9):
-            # A flat table tag reads well from 18-34" away, unless our own plate and meal are
-            # in the way: they cover the middle of the image and a bit left of it.
+        for i in range(9 if count else 0):
+            # A flat table tag reads well from 16-30" away (any closer and it's under the
+            # bottom of the image), up to 26 degrees either side of straight ahead.
             d = dist(cx, cy, *TABLES[i])
             side = wrap(angle_to(cx, cy, *TABLES[i]) - h)
-            if 18 < d < 34 and (-32 < side < -8 or 17 < side < 30):
-                n += 0.9 if tables[i] == OPEN else 0.45 if hopeful and tables[i] == UNKNOWN else 0
+            if 16 < d < 30 and abs(side) < 26:
+                n += 0.9 if tables[i] == OPEN else 0.45 if count == 2 and tables[i] == UNKNOWN else 0
         for tx, ty, nx, ny in WALL_TAGS.values():
             vx, vy, vz = cx - tx, cy - ty, CAM_HEIGHT - WALL_TAG_Z
             d = math.sqrt(vx * vx + vy * vy + vz * vz)
@@ -785,7 +758,7 @@ def plan(here):
 
     The wheels can't get past a table's edge head-on (see the top of the file), so it
     delivers diagonally from one of the four aisle crossings around the table. A table we
-    haven't seen yet gets checked from that crossing first (see glance).
+    haven't seen yet gets checked from that crossing first (see deliver).
     Returns (table, crossing, route points)."""
     best, best_cost = None, 1e9
     for i in range(9):
@@ -801,8 +774,9 @@ def plan(here):
                 h = angle_to(c[0], c[1], tx, ty)
                 u = math.radians(h)
                 reach = CLAW_REACH + PLATE_SHORT
-                # The camera must see wall tags well at the end, ideally 2+.
-                seen = tags_in_view(tx - reach * math.cos(u), ty - reach * math.sin(u), h)
+                # The camera must see wall tags well at the end, ideally 2+ (by then the
+                # table's own tag is under the plate, out of the camera's view).
+                seen = tags_in_view(tx - reach * math.cos(u), ty - reach * math.sin(u), h, 0)
                 cost += 25 * max(0, 2 - seen) + (400 if seen < 0.8 else 0)
                 # a table we haven't seen may turn out to be taken: prefer tables we know are open
                 cost += UNKNOWN_COST * (tables[i] == UNKNOWN)
@@ -841,57 +815,140 @@ def next_crossing(here):
 
 
 # ---------------------------------------------------------------- actions
-def glance(i):
-    """At the crossing next to table i: look at it until its tag has shown in 4 frames, and
-    return where those put the table's center. A meal on the table covers the tag, so a
-    tag we've never seen that stays hidden means the table is taken: this returns None.
-    (Looking straight at it, our own plate and meal hide the tag, so look 20 degrees left.)
+def table_from_here(ahead, left, scale):
+    """A tag_center sighting, measured from our turning center instead of the camera:
+    (inches away, degrees to the left)."""
+    x, y = CAM_FORWARD + ahead * scale, CAM_LEFT + left * scale
+    return math.sqrt(x * x + y * y), math.degrees(math.atan2(y, x))
 
-    Aiming for the center as seen from here, 25" away, rather than its spot on the map takes
-    most of the sting out of a camera that's measured a bit wrong: a 5% error is 1" on this
-    tag, but 4" on the wall tags across the room that the map position comes from."""
+
+def run_in(i, run_speed):
+    """Facing table i with its tag in view: drive at it, at run_speed in/s, until the plate
+    is over the tag. Returns False if that didn't work out (we never got a steady look at
+    the tag, or the camera shows we've stopped moving).
+
+    The camera sits out over the plate, so the tag slides off the bottom of the image about
+    13" before the plate covers it. So: lock on while the tag shows (steer straight at it,
+    and time how fast it's coming closer), then hold that heading and speed and finish on the
+    clock. Distance and speed are both measured off the same tag, so a lens or mount that's
+    measured a bit wrong throws both off the same way and the time left comes out right."""
+    global last_cmd
+    seen = []                      # (seconds, inches ahead, inches left, scale) each frame the tag shows
+    hold = pose[2]                 # the heading that points us at the table
+    start = brain.timer.time(MSEC) / 1000.0
+    pushed = boost
+    while True:
+        fixed = next_frame()
+        now = brain.timer.time(MSEC) / 1000.0
+        speed = 0.0
+        if i in seen_rel:
+            if not seen or seen_rel[i][0] != seen[-1][1]:  # (the same numbers again = the same frame again)
+                seen.append((now,) + seen_rel[i])
+            pushed = boost
+        elif boost != pushed:
+            print("the motors needed more volts after the tag went out of view")
+            stop()
+            return False  # (our speed changed, so the timing is off)
+        if seen:
+            scale = sum(p[3] for p in seen) / len(seen)
+            # Closing speed: a line through the last 0.6 s of sightings (least squares).
+            recent = [(p[0], table_from_here(p[1], p[2], scale)) for p in seen if p[0] > seen[-1][0] - 0.6]
+            if i in seen_rel:
+                hold = pose[2] + recent[-1][1][1]
+            if len(recent) >= 3 and recent[-1][0] - recent[0][0] >= 0.3:
+                mt = sum(t for t, spot in recent) / len(recent)
+                md = sum(spot[0] for t, spot in recent) / len(recent)
+                speed = -sum((t - mt) * (spot[0] - md) for t, spot in recent) / sum((t - mt) ** 2 for t, spot in recent)
+        if speed > 1.0:
+            left = recent[-1][1][0] - speed * (now - recent[-1][0] + CAM_LAG) - CLAW_REACH - PLATE_SHORT
+            if left < speed * 0.2:  # under a frame to go: wait it out
+                if left > 0:
+                    wait(1000 * left / speed, MSEC)
+                stop()
+                return True
+        elif now - (seen[-1][0] if seen else start) > 0.6:
+            print("lost the tag before timing the run in")
+            stop()
+            return False
+        if fixed and stuck():
+            print("touching the table")
+            stop()
+            return False
+        drive(run_speed, clamp(2.0 * wrap(hold - pose[2]), 15.0))
+        if speed > 1.0:
+            last_cmd = (speed, last_cmd[1])  # how fast we're really going, for predict() and stuck()
+
+
+def stand_off(i):
+    """We've just driven up an aisle to a crossing next to table i. Slide along the aisle
+    (forward or back) to where we're RUN_START from the table, so the run in is long enough
+    to time. (Aisles are clear all the way along; backing off straight away from the table
+    isn't, at the crossings by the walls.)"""
     tx, ty = TABLES[i]
-    target = angle_to(pose[0], pose[1], tx, ty) + 20
-    looks = frames = 0
-    sights = []
-    while len(sights) < 4:
-        err = wrap(target - pose[2])
-        drive(0, turn_rate(err))
-        wait_for_fix("turn", abs(err))
-        stuck()  # (so a robot that won't turn gets more volts)
-        frames += 1
-        if abs(wrap(target - pose[2])) < 4:
-            if i in seen_at:
-                sights.append(seen_at[i])
-            else:
-                looks += 1
-        if (looks >= 6 or frames > 50) and tables[i] == OPEN:
-            # We saw its tag on the way here but can't from this spot: go by the map.
-            stop()
-            return TABLES[i]
-        if looks >= 6 or frames > 50:  # (if unsure, call it taken: a wrong delivery costs more)
-            if tables[i] != TAKEN:
-                print("table %d is taken (its tag is covered)" % i)
-            tables[i] = TAKEN
-        if tables[i] == TAKEN:
-            stop()
-            return None
-    stop()
-    return (sum(p[0] for p in sights) / 4, sum(p[1] for p in sights) / 4)
+    a = math.radians(pose[2])
+    ux, uy = round(math.cos(a)), round(math.sin(a))  # the aisle direction we face
+    if abs(ux) + abs(uy) != 1:
+        return  # we aren't facing along an aisle
+    along = (pose[0] - tx) * ux + (pose[1] - ty) * uy        # how far past the table we are
+    across = abs((pose[0] - tx) * uy - (pose[1] - ty) * ux)  # how far the aisle is from the table
+    if across >= RUN_START:
+        return
+    move = math.copysign(math.sqrt(RUN_START ** 2 - across ** 2), along) - along
+    if move < -1:
+        back_up(-move)
+    elif move > 1 and pose_ok(pose[0] + move * ux, pose[1] + move * uy, pose[2]):
+        follow_leg((pose[0], pose[1]), (pose[0] + move * ux, pose[1] + move * uy), near=0.75)
 
 
-def deliver(i, tx, ty):
-    """At a crossing next to table i, whose center is at (tx, ty): face it, creep in until
-    the plate covers the tag, set the plate down, and back out. It only lets go once the
-    camera says the plate is over the tag. Returns False, still holding the plate, if three
-    tries don't get it there."""
-    print("delivering to table %d" % i)
+def deliver(i):
+    """At a crossing next to table i: face it, check its tag is showing (a meal on the table
+    covers the tag, so a hidden tag means the table is taken), drive the plate over the tag,
+    set it down, and back out. Returns False, still holding the plate, if the table is
+    taken or three tries don't get the plate there."""
+    tx, ty = TABLES[i]
+    stand_off(i)
     for attempt in range(3):
-        approach(tx, ty, CLAW_REACH + PLATE_SHORT)
-        a = math.radians(pose[2])
-        off = dist(pose[0] + CLAW_REACH * math.cos(a), pose[1] + CLAW_REACH * math.sin(a), tx, ty)
-        print("plate is %.1f in from the center of table %d" % (off, i))
-        if off < 1.5:  # (it covers the tag out to 2.2")
+        # Face the table, by the map.
+        for frames in range(50):
+            err = wrap(angle_to(pose[0], pose[1], tx, ty) - pose[2])
+            if abs(err) < 4:
+                break
+            drive(0, turn_rate(err))
+            wait_for_fix("turn", abs(err))
+            stuck()  # (so a robot that won't turn gets more volts)
+        stop()
+        # Still too close (a second try, or stand_off had no room)? Back straight off: the
+        # run in needs frames with the tag in view to time it by, and closer than 23" the
+        # tag is already under the bottom of the image.
+        d = dist(pose[0], pose[1], tx, ty)
+        if d < RUN_START - 1:
+            back_up(RUN_START - d, 2.5)
+        # Turn until the tag is dead ahead.
+        misses = 0
+        for frames in range(100):
+            if next_frame():
+                stuck()  # (so a robot that won't turn gets more volts)
+            if i not in seen_rel:
+                misses += 1
+                stop()
+                if misses >= 8:  # (if unsure, call it taken: a wrong delivery costs more)
+                    print("table %d is taken (its tag is covered)" % i)
+                    tables[i] = TAKEN
+                    return False
+                continue
+            misses = 0
+            far, err = table_from_here(*seen_rel[i])
+            if abs(err) < 2:
+                break
+            drive(0, turn_rate(err))
+        else:
+            stop()
+            return False  # ten seconds and still not lined up
+        stop()
+        print("delivering to table %d" % i)
+        # With little room to back off, go slower: the tag should stay in view for a second
+        # (it drops out of view 23.5" from the table).
+        if run_in(i, max(RUN_SLOWEST, min(RUN_SPEED, far - 23.5))):
             # Lower onto the table (the table top stops it), let go. These two waits are for
             # the lift and claw to move; there's no lift sensor on this robot (a potentiometer
             # would fix that).
@@ -979,11 +1036,10 @@ def main():
         i, c, path = step
         print("plan: table %d from crossing (%d, %d), route %s" % (i, c[0], c[1], path))
         if len(path) == 1:  # we're at the crossing next to the table
-            center = glance(i)
-            if center:
-                if deliver(i, center[0], center[1]):
-                    print("done")
-                    return
+            if deliver(i):
+                print("done")
+                return
+            if tables[i] != TAKEN:
                 print("couldn't get the plate onto table %d: trying another" % i)
                 tables[i] = TAKEN
             continue
