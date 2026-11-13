@@ -107,7 +107,8 @@ def capture(pose_now, pose_before, cylinders, cam, rng):
     w, h, margin = cam["image_width"], cam["image_height"], cam["edge_margin_px"]
     detections, rejected = [], []
 
-    for tag_id, (center, normal, _) in field.TAGS.items():
+    for spot, (center, normal, _) in field.TAGS.items():
+        tag_id = field.stuck_on.get(spot, spot)  # the tag at this spot (the same id, on a field built to the map)
         to_cam = sub(cp[0], center)
         dist = norm(to_cam)
         facing = dot(to_cam, normal) / dist
@@ -115,7 +116,7 @@ def capture(pose_now, pose_before, cylinders, cam, rng):
             continue  # looking at the back of the tag
 
         # The detector needs the whole printed pattern (9 modules) inside the image.
-        outer = [project(p, cp, cam) for p in field.tag_corners(tag_id, field.TAG_FULL_SIZE)]
+        outer = [project(p, cp, cam) for p in field.tag_corners(spot, field.TAG_FULL_SIZE)]
         if any(p is None for p in outer):
             continue  # behind the camera
         if any(u < margin or u > w - margin or v < margin or v > h - margin for u, v in outer):
@@ -127,11 +128,12 @@ def capture(pose_now, pose_before, cylinders, cam, rng):
                for m in cam.get("self_mask", ())):
             rejected.append((tag_id, "blocked by your claw arm"))
             continue
-        if math.degrees(math.acos(min(1.0, facing))) > cam["max_view_angle"]:
+        limit = cam["max_view_angle_flat" if normal[2] > 0.9 else "max_view_angle"]
+        if math.degrees(math.acos(min(1.0, facing))) > limit:
             rejected.append((tag_id, "too edge-on"))
             continue
 
-        quad = [project(p, cp, cam) for p in field.tag_corners(tag_id)]
+        quad = [project(p, cp, cam) for p in field.tag_corners(spot)]
         module = min(math.dist(quad[i], quad[(i + 1) % 4]) for i in range(4)) / 5
         p_size = clamp((module - cam["min_module_px"]) / (cam["good_module_px"] - cam["min_module_px"]))
         if p_size == 0:
@@ -146,7 +148,7 @@ def capture(pose_now, pose_before, cylinders, cam, rng):
             continue
 
         hit = None
-        for p in field.tag_corners(tag_id, field.TAG_FULL_SIZE) + [center]:
+        for p in field.tag_corners(spot, field.TAG_FULL_SIZE) + [center]:
             hit = blocker(cp[0], add(p, scale(normal, 0.02)), cylinders)
             if hit:
                 break

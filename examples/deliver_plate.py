@@ -8,17 +8,20 @@
 # Every driving decision comes from the AI Vision camera. Each frame, the AprilTags in view
 # (wall tags and table tags, at known spots) tell the robot where it is and which way it faces.
 # The robot then:
-#   1. Rolls in through whichever doorway the driver lined it up at.
-#   2. Plans the cheapest route along the aisles to a table that isn't known to be taken.
+#   1. Checks that what it sees puts it at a doorway. If not, the field's tags aren't where
+#      the map below says: it stays put and says so.
+#   2. Rolls in through whichever doorway the driver lined it up at.
+#   3. Plans the cheapest route along the aisles to a table that isn't known to be taken.
 #      A table with a meal on it hides its tag, so "tag visible" means "table is open".
-#      Tables it passes whose tags should be in view but aren't get marked taken.
 #      It plans again at every aisle crossing, using whatever it has seen so far.
-#   3. At the aisle crossing diagonal to the table, it turns to the table's tag: to check the
-#      table is still open, and to lock on to it. The camera sits out over the plate, so the
-#      tag slides out of the bottom of the image about 13" before the plate covers it. So the
-#      robot steers straight at the tag while it shows, times how fast the tag is coming
-#      closer, then holds that heading and speed and finishes on the clock. Then it sets the
-#      plate down. (If that doesn't work out it keeps the plate and tries again.)
+#   4. At the aisle crossing diagonal to the table, it turns to the table's tag: to check the
+#      table is open, and to lock on to it. The camera only reads a tag lying flat on a table
+#      from about 20" or less, so this is its first real look: if the tag doesn't show, it
+#      inches closer before calling the table taken. And the camera sits out over the plate,
+#      so the tag slides out of the bottom of the image about 13" before the plate covers
+#      it. So the robot steers straight at the tag while it shows, times how fast the tag is
+#      coming closer, then holds that heading and speed and finishes on the clock. Then it
+#      sets the plate down. (If that doesn't work out it keeps the plate and tries again.)
 #
 # Where the robot is comes from the tags' positions in the image: wall tags' distances from
 # how tall they look (so a slightly wrong camera height or tilt doesn't matter much), table
@@ -91,7 +94,12 @@ PLATE_SHORT = 0.5
 # The last stretch to a table (see run_in).
 RUN_SPEED = 5.0     # in/s
 RUN_SLOWEST = 2.5   # in/s, when there's no room to back off for a proper run in
-RUN_START = 28.5    # back off to this far from the table's center first, if there's room
+RUN_START = 26.5    # back off to this far from the table's center first, if there's room
+# The camera only reads a tag lying flat on a table from close up: in our recordings, not from
+# more than about 20" (lens to tag, along the floor). So nothing here counts on seeing a
+# table's tag until we're RUN_START from it, facing it. Closer than TAG_LOST it's under the
+# bottom of the image.
+TAG_LOST = 23.5
 CAM_LAG = 0.1       # seconds between the camera taking a frame and the robot stopping on it
 
 
@@ -319,7 +327,6 @@ pose = None                 # latest (x, y, heading) from the camera
 blind_frames = 0            # camera frames in a row without a position
 cov = None                  # how unsure we are of that pose (3x3 covariance)
 tables = [UNKNOWN] * 9
-hidden = [0] * 9            # frames each table's tag should have shown but didn't
 turned = 0.0                # before the first fix: degrees turned since the driver let go
 seen_rel = {}               # table: where the latest frame shows its tag (see tag_center)
 last_view = None            # what the camera reported last frame
@@ -361,7 +368,6 @@ def next_frame():
     if fix:
         pose, cov = fix
         blind_frames = 0
-        note_hidden_tables([o.id for o in objs])
     else:
         blind_frames += 1
     seen_rel.clear()
@@ -391,22 +397,6 @@ def tag_center(o, heading):
     across = [(p[1] * ahead - p[0] * left) / far for p in spots]
     sight = heading + math.atan2(left, ahead)
     return ahead, left, 2 * TAG_HALF * (abs(math.cos(sight)) + abs(math.sin(sight))) / (max(across) - min(across))
-
-
-def note_hidden_tables(seen):
-    """A table whose tag should be clearly in view, but doesn't show for a few frames, has a
-    meal covering it."""
-    cx, cy = cam_spot(pose[0], pose[1], math.radians(pose[2]))
-    for i in range(9):
-        if tables[i] != UNKNOWN or i in seen:
-            continue
-        d = dist(cx, cy, *TABLES[i])
-        side = wrap(angle_to(cx, cy, *TABLES[i]) - pose[2])
-        if 17 < d < 27 and abs(side) < 20:
-            hidden[i] += 1
-            if hidden[i] >= 4:
-                tables[i] = TAKEN
-                print("table %d is taken (its tag is covered)" % i)
 
 
 # ---------------------------------------------------------------- moving
@@ -684,11 +674,11 @@ def tags_in_view(x, y, h, count=1):
         cx, cy = cam_spot(x, y, math.radians(h))
         n = 0.0
         for i in range(9 if count else 0):
-            # A flat table tag reads well from 16-30" away (any closer and it's under the
+            # A flat table tag only reads from 15-19" away (any closer and it's under the
             # bottom of the image), up to 26 degrees either side of straight ahead.
             d = dist(cx, cy, *TABLES[i])
             side = wrap(angle_to(cx, cy, *TABLES[i]) - h)
-            if 16 < d < 30 and abs(side) < 26:
+            if 15 < d < 19 and abs(side) < 26:
                 n += 0.9 if tables[i] == OPEN else 0.45 if count == 2 and tables[i] == UNKNOWN else 0
         for tx, ty, nx, ny in WALL_TAGS.values():
             vx, vy, vz = cx - tx, cy - ty, CAM_HEIGHT - WALL_TAG_Z
@@ -918,17 +908,22 @@ def deliver(i):
             stuck()  # (so a robot that won't turn gets more volts)
         stop()
         # Still too close (a second try, or stand_off had no room)? Back straight off: the
-        # run in needs frames with the tag in view to time it by, and closer than 23" the
-        # tag is already under the bottom of the image.
+        # run in needs frames with the tag in view to time it by.
         d = dist(pose[0], pose[1], tx, ty)
         if d < RUN_START - 1:
             back_up(RUN_START - d, 2.5)
-        # Turn until the tag is dead ahead.
+        # Turn until the tag is dead ahead. If it doesn't show, inch closer: the camera only
+        # reads it from close up, and we may be a little further off than the map says. If it
+        # still doesn't show from right where it should, a meal is covering it.
         misses = 0
-        for frames in range(100):
+        backed_off = False
+        for frames in range(150):
             if next_frame():
                 stuck()  # (so a robot that won't turn gets more volts)
             if i not in seen_rel:
+                if dist(pose[0], pose[1], tx, ty) > TAG_LOST + 1:
+                    drive(RUN_SLOWEST, turn_rate(wrap(angle_to(pose[0], pose[1], tx, ty) - pose[2])))
+                    continue
                 misses += 1
                 stop()
                 if misses >= 8:  # (if unsure, call it taken: a wrong delivery costs more)
@@ -938,17 +933,20 @@ def deliver(i):
                 continue
             misses = 0
             far, err = table_from_here(*seen_rel[i])
-            if abs(err) < 2:
+            if abs(err) >= 2:
+                drive(0, turn_rate(err))
+            elif far < TAG_LOST + 1.5 and not backed_off:
+                back_up(RUN_START - far, 2.5)  # too close to time the run in: make room
+                backed_off = True
+            else:
                 break
-            drive(0, turn_rate(err))
         else:
             stop()
-            return False  # ten seconds and still not lined up
+            return False  # fifteen seconds and still not lined up
         stop()
         print("delivering to table %d" % i)
-        # With little room to back off, go slower: the tag should stay in view for a second
-        # (it drops out of view 23.5" from the table).
-        if run_in(i, max(RUN_SLOWEST, min(RUN_SPEED, far - 23.5))):
+        # With little room to back off, go slower: the tag should stay in view for a second.
+        if run_in(i, max(RUN_SLOWEST, min(RUN_SPEED, far - TAG_LOST))):
             # Lower onto the table (the table top stops it), let go. These two waits are for
             # the lift and claw to move; there's no lift sensor on this robot (a potentiometer
             # would fix that).
@@ -980,8 +978,10 @@ def first_fix():
     As a last resort creep straight in the way the driver pointed us, about 30" (to the
     first aisle crossing), and look left and right again there. Still nothing: hold still.
     A tag has to stay in view for 3 frames (stopped) to count: a single glimpse of a tag
-    that's side-on to us gives a poor position."""
+    that's side-on to us gives a poor position.
+    Returns how many inches it crept in."""
     global turned
+    crept = 0.0
 
     def good_look():
         if not next_frame():
@@ -991,10 +991,11 @@ def first_fix():
 
     for creep in (0, 30):
         start = brain.timer.time(MSEC)
-        while (brain.timer.time(MSEC) - start) / 1000.0 * CREEP < creep:
+        while crept < creep:
             drive(CREEP, 0)
             if good_look():
-                return
+                return crept
+            crept = (brain.timer.time(MSEC) - start) / 1000.0 * CREEP
         stop()
         for turn in (0, 30, -60, 30):
             start, was = brain.timer.time(MSEC), turned
@@ -1004,7 +1005,7 @@ def first_fix():
                     break
                 turned = was + sign(turn) * swept
                 if good_look():
-                    return
+                    return crept
                 if turn == 0 and blind_frames >= 3:
                     break
                 drive(0, sign(turn) * SPIN)
@@ -1012,6 +1013,17 @@ def first_fix():
     print("can't see any tags: waiting (press B to stop)")
     while not next_frame():
         pass
+    return crept
+
+
+def at_a_doorway(crept):
+    """True if the first fix puts us where the driver parks us: just outside a doorway, facing
+    in (or `crept` inches further in, if we had to creep in to find a tag). If it doesn't,
+    the tags around us aren't where the map says they are, and driving on would be blind.
+    (Our practice field had every wall tag one spot round from its place: the robot took
+    itself to be somewhere else in the room, and drove into a wall.)"""
+    x, y, h = pose
+    return 40 < abs(x) < 68 and 60 - crept < abs(y) < 100 and abs(wrap(h - (270 if y > 0 else 90))) < 40
 
 
 def main():
@@ -1019,7 +1031,10 @@ def main():
     while not controller.buttonA.pressing():
         wait(20, MSEC)
     print("auto start")
-    first_fix()
+    if not at_a_doorway(first_fix()):
+        print("the tags in view (%s) don't match the map: check the field's tags"
+              % ", ".join(str(v[0]) for v in last_view))
+        return
     # Go in through whichever doorway we're at.
     here = (EDGE if pose[0] > 0 else -EDGE, EDGE if pose[1] > 0 else -EDGE)
     print("starting at (%.0f, %.0f), heading %.0f" % (pose[0], pose[1], pose[2]))

@@ -23,6 +23,7 @@ def run_once(program, seed, args, save_to=None, echo=True, robot=None, camera=No
     if args.jitter:
         rng = __import__("random").Random(seed + 1000)
         start = (start[0] + rng.uniform(-2, 2), start[1] + rng.uniform(-2, 2), start[2] + rng.uniform(-5, 5))
+    field.stuck_on = field.LAYOUTS[getattr(args, "field", "official")]
     presses = [(float(t), b, 0.15) for b, t in (p.split("@") for p in args.press)]
     world = World(robot or robot_config.ROBOT, camera or robot_config.CAMERA, start, seed=seed, duration=args.time,
                   presses=presses, occupied=[int(i) for i in args.occupied.split(",") if i])
@@ -56,7 +57,7 @@ def replay(world, program, start):
         "program": program, "seed": world.seed, "start": start, "result": world.result,
         "robot": world.cfg, "camera": world.cam,
         "tags": [{"id": i, "center": c, "normal": n, "up": u, "pattern": field.TAG_PATTERNS[i]}
-                 for i, (c, n, u) in field.TAGS.items()],
+                 for i, (c, n, u) in ((field.stuck_on.get(spot, spot), tag) for spot, tag in field.TAGS.items())],
         "samples": world.samples,     # [t, x, y, heading, lift, claw_deg, plate_state]
         "plate_pos": world.plate_pos, "placed": world.placed,
         "frames": world.frames, "snapshots": world.snapshots,
@@ -82,6 +83,8 @@ def main():
     p.add_argument("--time", type=float, default=30.0, help="seconds to simulate")
     p.add_argument("--press", nargs="*", default=["A@0.5"], help="controller presses like A@0.5")
     p.add_argument("--occupied", default="", help="tables that already have a meal, e.g. 4,1")
+    p.add_argument("--field", default="official", choices=list(field.LAYOUTS),
+                   help="which tags are stuck where: the official map, or our shop practice field")
     p.add_argument("--no-jitter", dest="jitter", action="store_false",
                    help="start exactly at the doorway (default: random +/-2\" and +/-5 deg like a real driver)")
     p.add_argument("--out", default="runs/latest.json")
