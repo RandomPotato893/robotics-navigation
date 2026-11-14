@@ -21,6 +21,9 @@ python3 -m sim.run examples/demo_auto.py --runs 20
 # Does it still work if the real robot isn't quite what the sim assumes? (see below)
 python3 -m sim.stress examples/deliver_plate.py
 
+# The same program on our shop practice field, whose tags are in the wrong spots (see below)
+python3 -m sim.run examples/deliver_plate.py --door top-right --field shop
+
 # What would the camera report with the robot parked here? (x, y, heading)
 python3 -m sim.snapshot --pose=-54,60,290
 
@@ -30,7 +33,7 @@ python3 -m http.server 8000      # then open http://localhost:8000/viewer/
 
 Useful `sim.run` options: `--door top-right` (start doorway), `--seed 7`, `--press A@0.5`
 (when the driver presses a button), `--occupied 4,1` (tables that already have a meal),
-`--time 30`, `--no-jitter`.
+`--time 30`, `--no-jitter`, `--field shop` (which tags are stuck where).
 
 ## Files
 
@@ -91,6 +94,7 @@ fiducial map on page 7 of the Field Drawings). Heading is degrees counter-clockw
 | Box = the 4.25" light square inside the black ring | Tag design + VEX forum, and it matches our camera recording |
 | Walls, tables, and your own plate, meal, and the plate's stem block the view | Ray tests against the CAD shapes |
 | Small, edge-on, blurred, or partly off-screen tags are missed | Estimate, tune it |
+| A tag lying flat on a table only reads from about 20" or less | Our Nov 12 camera recording: read at 52-58 degrees off straight-down, not at 59-61 |
 | Pixel noise, latency, random dropouts | Estimate, tune it |
 
 Things VEX doesn't document that you should check with `examples/camera_probe.py` on the real
@@ -110,8 +114,9 @@ order, and put what you find in `robot_config.py` and at the top of `deliver_pla
    comes back with no tag in view are undocumented. `deliver_plate.py` no longer cares about
    those three, but it does need `obj.tag.x` / `obj.tag.y` to exist.
 2. **How far and how side-on tags still read** (`camera_probe.py`). This is the big unknown.
-   The delivery needs a tag lying flat on a table to read with the wheel axle 23" to 29" from
-   it, and wall tags from about 90". If the real sensor can't, the sim's `max_view_angle` and
+   The delivery needs a tag lying flat on a table to read with the wheel axle 23.5" to 26.5"
+   from it (our recording says it does, but not from much further: `max_view_angle_flat`),
+   and wall tags from about 90". If the real sensor can't, `max_view_angle` and
    `min_module_px` are too generous and the plan needs changing.
 3. **The drive** (`drive_probe.py`): `DEADBAND`, `TURN_GAIN`, `DRIVE_GAIN`.
 4. **The camera mount and lens**: height with a tape, tilt with a phone level, then compare
@@ -124,6 +129,19 @@ order, and put what you find in `robot_config.py` and at the top of `deliver_pla
    raise it. (The plate covers the tag out to 2.2" off center.)
 6. **The lift and claw**: which way `lift.spin(REVERSE)` moves, how long it takes to reach the
    table, and which servo angle opens the claw. The sim's values are placeholders.
+
+## If the robot says the tags don't match the map
+
+`deliver_plate.py` stops before driving ("the tags in view don't match the map", or CHECK
+FIELD TAGS on the controller) when its first look doesn't put it at a doorway. That means
+tags are stuck in the wrong spots. Check the walls against the map above: standing in the
+room, the ids count up clockwise, 9 and 10 on the Blue/Red short wall, 11 to 14 on the long
+wall after it, and so on. Table ids read left to right, top row first, like a book.
+
+Our shop field had the wall tags one spot round from their places (the recordings show 10,
+11, 14, 15, 19 and 20, each where the next id up belongs, and 20 where 9 belongs), and table
+tags 7 and 6 on the corner tables where 2 and 0 belong. The robot took itself to be somewhere
+else in the room and drove into a wall. `--field shop` plays that back in the sim.
 
 What the sim doesn't have: other robots in the room, meals arriving while you drive, tables
 that slide when bumped, and lens distortion (`distortion_k1` is 0 until you measure it).

@@ -40,7 +40,8 @@ CASES = [
     ("camera: 150 ms behind", {}, {"latency": 0.15}),
     ("camera: misses 20% of frames", {}, {"dropout": 0.2}),
     ("camera: 1 px corner jitter", {}, {"corner_noise_px": 1.0}),
-    ("camera: can't read tags tilted past 62 deg", {}, {"max_view_angle": 62}),
+    ("camera: can't read wall tags tilted past 62 deg", {}, {"max_view_angle": 62}),
+    ("camera: can't read table tags tilted past 54 deg", {}, {"max_view_angle_flat": 54}),
     ("camera: needs tags 60% bigger", {}, {"min_module_px": 2.6, "good_module_px": 4.0}),
     # The drivetrain.
     ("drive: half as fast", {"top_speed": robot_config.ROBOT["top_speed"] / 2}, {}),

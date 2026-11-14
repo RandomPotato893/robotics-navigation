@@ -37,6 +37,18 @@ for tag_id, (x, y, n) in {
 
 TABLES = {i: (TAGS[i][0][0], TAGS[i][0][1]) for i in range(9)}
 
+# Fields that weren't built to the map (python3 -m sim.run ... --field shop). Each maps a spot
+# (the id the official map puts there) to the id of the tag that's really stuck there.
+LAYOUTS = {
+    "official": {},
+    # Our shop practice field, read off the camera recordings (Nov 12). Every wall tag is one
+    # spot round from where it belongs: 10 is where 11 should be ... 19 where 20 should be, and
+    # 20 where 9 should be. Table tag 7 is on the top-right corner table and 6 on the top-left.
+    # (Where tags 0 and 2 went is a guess: the recordings don't show those tables up close.)
+    "shop": dict([(spot, spot - 1) for spot in range(10, 21)] + [(9, 20), (2, 7), (0, 6), (7, 2), (6, 0)]),
+}
+stuck_on = LAYOUTS["official"]  # the layout in use
+
 def _boxes():
     """Static obstacles as axis-aligned boxes: (xmin, ymin, zmin, xmax, ymax, zmax, name)."""
     b = []

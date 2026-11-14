@@ -92,7 +92,11 @@ CAMERA = {
     # Detection limits (estimates; tune against real measurements).
     "min_module_px": 1.6,        # detection starts failing when one tag square is this small...
     "good_module_px": 2.6,       # ...and is reliable once squares are at least this big
-    "max_view_angle": 75.0,      # tags seen more edge-on than this are never detected
+    "max_view_angle": 75.0,      # tags seen more edge-on than this are never detected (a guess: the real
+                                 # sensor read wall tags out to 68 degrees in our recordings, at least)
+    "max_view_angle_flat": 58.0, # the same, for tags lying flat on a table. Much tighter: in our Nov 12
+                                 # recording the sensor read a table's tag at 52-58 degrees but not at
+                                 # 59-61 (about 20" from the lens), even parked. Lights glare off it.
     "edge_margin_px": 2,         # the whole tag must be at least this far inside the image
     "dropout": 0.03,             # chance a perfectly visible tag is still missed in a frame
     "corner_noise_px": 0.35,     # random jitter on each corner before rounding to whole pixels
