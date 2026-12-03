@@ -47,7 +47,8 @@ Useful `sim.run` options: `--door top-right` (start doorway), `--seed 7`, `--pre
 | `examples/demo_auto.py` | A simple autonomy demo (scores ~60% of runs with the placeholder robot). |
 | `sim/stress.py` | Reruns a program with the robot and camera changed in ways the real ones might differ. |
 | `examples/deliver_plate.py` | Camera-only plate delivery to an open table for the round robot, with the camera out over the plate. A to start, B to stop. |
-| `Final Code.v5python` | The real robot's VEXcode project: driver control, plus two timed autonomous routines you program by hand (tap B or Y to start or stop them; see the comment block at the top). Open it in VEXcode V5 and download it to the brain. |
+| `Final Code.v5python` | The real robot's VEXcode project: driver control, plus two autonomous routines you program by hand in inches and degrees using IR wheel sensors on three-wire ports D and E (tap B or Y to start or stop them; see the comment block at the top). Open it in VEXcode V5 and download it to the brain. |
+| `Wheel Sensor Test.v5python` | Run on the **real** robot (brain slot 2) to check the IR wheel sensors on ports D and E before using `drive()` and `turn()`. Instructions are at the top of the file. |
 | `examples/camera_probe.py` | Run on the **real** robot to measure the real sensor. |
 | `examples/drive_probe.py` | Run on the **real** robot to measure the three drive numbers `deliver_plate.py` needs. |
 | `viewer/` | 3D replay viewer with the simulated camera's view and detections. |
